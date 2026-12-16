@@ -1,6 +1,7 @@
 var gulp = require('gulp');
-var clean = require('gulp-clean');
+var fs = require('fs');
 var inject = require('gulp-inject');
+var orderedStreams = require('ordered-read-streams');
 var browserSync = require('browser-sync');
 var mainBowerFiles = require('main-bower-files');
 
@@ -12,28 +13,31 @@ var config = {
 	'assetsDir' : './src/assets'
 };
 
-gulp.task('browser-sync', function(){
-	browserSync({
+function browserSyncServe(done){
+	browserSync.init({
 		server : { baseDir : config.siteDir },
 		browser: "chrome"
-	})
-});
+	});
+	done();
+}
 
-gulp.task('browser-sync-css', function(){
+function browserSyncCss(){
 	return gulp.src(config.siteDir + "/css/*.css")
-		.pipe(browserSync.reload({stream:true}));
-});
-gulp.task('browser-sync-reload', function(){
+		.pipe(browserSync.stream());
+}
+
+function browserSyncReload(done){
 	browserSync.reload();
-});
+	done();
+}
 
-gulp.task('preview', ['browser-sync'], function() {
-	gulp.watch(config.siteDir + '/css/*.css', ['browser-sync-css']);
-	gulp.watch(config.siteDir + '/**/*.html', ['browser-sync-reload']);
-	gulp.watch(config.appDir + '/**/*.js', ['browser-sync-reload']);
-});
+function preview(){
+	gulp.watch(config.siteDir + '/css/*.css', browserSyncCss);
+	gulp.watch(config.siteDir + '/**/*.html', browserSyncReload);
+	gulp.watch(config.appDir + '/**/*.js', browserSyncReload);
+}
 
-gulp.task('inject-assets', function(){
+function injectAssets(){
 	var site = config.siteDir;
 	var target = gulp.src(site + "/index.html");
 	var assetsStream = gulp.src([config.assetsDir + "/**/*"], {read:false});
@@ -44,24 +48,33 @@ gulp.task('inject-assets', function(){
 		config.appDir + "/modules/**/*.js",
 		config.appDir + "/*.js"
 	];
-	var appStream = gulp.src(appFiles, {read:false});
+	var appStream = orderedStreams(appFiles.map(function(file){
+		return gulp.src(file, {read:false});
+	}));
 
 	return target
 		.pipe(inject(assetsStream, { name: 'assets', ignorePath: site.substring(2), relative:false}))
 		.pipe(inject(appStream, { name: 'app', ignorePath: site.substring(2), relative:false}))
 		.pipe(gulp.dest(site));
 
-});
-gulp.task('clean-assets', function() {
-	return gulp.src(config.assetsDir, {read:false})
-		.pipe(clean())
-});
+}
+function cleanAssets(){
+	return fs.promises.rm(config.assetsDir, { recursive: true, force: true });
+}
 
-gulp.task('copy-assets', ['clean-assets'], function() {
+function copyAssets(){
 	return gulp.src(mainBowerFiles(),{
-		'base': config.bower_components
+		'base': config.bower_components,
+		'encoding': false
 	})
 	.pipe(gulp.dest(config.assetsDir));
-})
-gulp.task('default', ["copy-assets"]
-);
+}
+
+exports['browser-sync'] = browserSyncServe;
+exports['browser-sync-css'] = browserSyncCss;
+exports['browser-sync-reload'] = browserSyncReload;
+exports.preview = gulp.series(browserSyncServe, preview);
+exports['inject-assets'] = injectAssets;
+exports['clean-assets'] = cleanAssets;
+exports['copy-assets'] = gulp.series(cleanAssets, copyAssets);
+exports.default = exports['copy-assets'];
